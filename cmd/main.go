@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"log"
 	"strings"
 	"time"
@@ -24,7 +25,21 @@ const (
 )
 
 func main() {
+	job := flag.String("job", "reminder", `job to run: "reminder" (long-running alerts) or "story-transition" (one-shot)`)
+	flag.Parse()
+
 	cfg := config.Load()
+
+	if *job == "story-transition" {
+		if err := cfg.ValidateStoryTransition(); err != nil {
+			log.Fatalf("[eng-reminder] invalid config: %v", err)
+		}
+		runStoryTransition(jira.NewClient(cfg.JiraBaseURL, cfg.JiraEmail, cfg.JiraAPIToken), cfg)
+		return
+	}
+	if *job != "reminder" {
+		log.Fatalf("[eng-reminder] unknown -job %q", *job)
+	}
 
 	if err := cfg.Validate(); err != nil {
 		log.Fatalf("[eng-reminder] invalid config: %v", err)
@@ -678,6 +693,64 @@ func runCodeReviewCheck(jiraClient *jira.Client, discordCR *notifier.Discord, me
 	}
 
 	log.Println("[eng-reminder] ── code review task check completed ──")
+}
+
+// runStoryTransition auto-moves Stories based on their sub-tasks:
+//   - ALL sub-tasks done           → cfg.StoryTransitionDoneStatus (default "Done")
+//   - ALL Sub-task Engineer done   → cfg.StoryTransitionTargetStatus (default "Ready to Test")
+//
+// It runs once and is scheduled at 08:00 and 20:00 WIB by the story-auto-transition workflow.
+func runStoryTransition(jiraClient *jira.Client, cfg *config.Config) {
+	log.Printf("[eng-reminder] ── story auto-transition started at %s (projects=%v, created %s..%s, dryRun=%v) ──",
+		time.Now().Format("2006-01-02 15:04:05"), cfg.StoryTransitionProjects,
+		orDash(cfg.StoryTransitionStartDate), orDash(cfg.StoryTransitionEndDate), cfg.StoryTransitionDryRun)
+
+	stories, err := jiraClient.GetStoriesToTransition(jira.StoryFilter{
+		Projects:     cfg.StoryTransitionProjects,
+		StartDate:    cfg.StoryTransitionStartDate,
+		EndDate:      cfg.StoryTransitionEndDate,
+		ReadyStatus:  cfg.StoryTransitionTargetStatus,
+		DoneStatus:   cfg.StoryTransitionDoneStatus,
+		SkipStatuses: cfg.StoryTransitionSkipStatuses,
+	})
+	if err != nil {
+		log.Fatalf("[eng-reminder] failed to fetch stories: %v", err)
+	}
+	log.Printf("[eng-reminder] found %d story(ies) to transition", len(stories))
+
+	var moved []jira.StoryCandidate
+	var failed []notifier.StoryTransitionFailure
+	for _, s := range stories {
+		if cfg.StoryTransitionDryRun {
+			log.Printf("[eng-reminder] [dry-run] would move %s (%s) → %s: %s", s.Key, s.Status, s.Target, s.Reason)
+			moved = append(moved, s)
+			continue
+		}
+		if err := jiraClient.TransitionIssue(s.Key, s.Target); err != nil {
+			log.Printf("[eng-reminder] failed to move %s → %s: %v", s.Key, s.Target, err)
+			failed = append(failed, notifier.StoryTransitionFailure{Story: s, Err: err})
+			continue
+		}
+		log.Printf("[eng-reminder] moved %s (%s) → %s: %s", s.Key, s.Status, s.Target, s.Reason)
+		moved = append(moved, s)
+	}
+
+	if cfg.DiscordStoryTransitionWebhookURL != "" && (len(moved) > 0 || len(failed) > 0) {
+		d := notifier.NewDiscord(cfg.DiscordStoryTransitionWebhookURL)
+		if err := d.SendStoryTransitionReport(moved, failed, cfg.StoryTransitionDryRun,
+			parseMentions(cfg.DiscordStoryTransitionLeadIDs)); err != nil {
+			log.Printf("[eng-reminder] failed to send story transition report: %v", err)
+		}
+	}
+
+	log.Printf("[eng-reminder] ── story auto-transition completed: %d moved, %d failed ──", len(moved), len(failed))
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
 }
 
 // parseMentions splits a comma-separated string of Discord user IDs.

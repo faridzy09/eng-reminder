@@ -10,7 +10,10 @@ GitHub Actions bot yang memantau tiket **Bug** di Jira dan **kapasitas SP harian
 |---|-----------|---------|---------|---------|
 | 1 | **Hanging Bug (To Do)** | Bug channel | 15 menit | Bug stuck di `To Do` / `Rejected` sejak tanggal tertentu |
 | 2 | **Hanging Code Review** | Bug channel | 15 menit | Bug stuck di `Code Review` sejak tanggal tertentu |
-| 3 | **SP Capacity Check** | SP channel | 30 menit | Ringkasan SP harian per engineer, dikelompokkan per SPV || 4 | **Code Review Task Alert** | Code Review channel | 60 menit | Task engineer (Sub-task/Task) yang sedang di `Code Review`, dikelompokkan per SPV |
+| 3 | **SP Capacity Check** | SP channel | 30 menit | Ringkasan SP harian per engineer, dikelompokkan per SPV |
+| 4 | **Code Review Task Alert** | Code Review channel | 60 menit | Task engineer (Sub-task/Task) yang sedang di `Code Review`, dikelompokkan per SPV |
+| 5 | **Story Auto-Transition** | Story transition channel (opsional) | 08:00 & 20:00 WIB | Story digeser ke `Done` jika **semua** sub-task Done, atau ke `Ready to Test` jika **semua** `Sub-task Engineer` Done |
+
 Severity hanging alert dihitung dari jumlah tiket:
 
 | Jumlah Tiket | Severity |
@@ -243,6 +246,59 @@ loop:
               → 1 summary embed (total task, total engineer)
               → 1 embed per SPV (hanya SPV yang punya task Code Review)
 ```
+
+---
+
+## Story Auto-Transition
+
+Job terpisah (`./eng-reminder -job=story-transition`) yang jalan **sekali lalu selesai**, dijadwalkan oleh workflow
+[`.github/workflows/story-auto-transition.yml`](.github/workflows/story-auto-transition.yml) setiap hari
+pukul **08:00 WIB** dan **20:00 WIB** (cron `0 1,13 * * *` UTC).
+
+Aturan:
+
+1. Ambil semua **Story** di project `STORY_TRANSITION_PROJECTS` yang `created` di antara
+   `STORY_TRANSITION_START_DATE` s/d `STORY_TRANSITION_END_DATE` (inklusif) dan belum Done.
+2. Untuk tiap story (dicek berurutan, aturan pertama yang cocok dipakai):
+
+   | # | Kondisi | Story digeser ke |
+   |---|---------|------------------|
+   | 1 | **Semua** sub-task (tipe apa pun) Done | `STORY_TRANSITION_DONE_STATUS` (default `Done`) |
+   | 2 | **Semua** `Sub-task Engineer` Done (sub-task lain belum) dan status story tidak termasuk `STORY_TRANSITION_SKIP_STATUSES` | `STORY_TRANSITION_TARGET_STATUS` (default `Ready to Test`) |
+
+   Sub-task dianggap Done jika status category-nya *Done*. Story tanpa sub-task tidak disentuh.
+3. Transisi dicari otomatis dari workflow Jira (transition yang menuju status target). Jika tidak ada,
+   story dilaporkan sebagai gagal.
+4. Jika `DISCORD_STORY_TRANSITION_WEBHOOK_URL` diisi, ringkasan story yang dipindah (per status tujuan) dan yang gagal dikirim ke Discord.
+
+### Env Vars
+
+| Env | Wajib | Default (workflow) | Keterangan |
+|-----|:-----:|--------------------|------------|
+| `STORY_TRANSITION_PROJECTS` | ✅ | `Genesis,Customer App Team,Corporare Business,Lion Parcel Web` | Project key/nama Jira, pisahkan dengan koma |
+| `STORY_TRANSITION_START_DATE` | – | `2026-05-04` | `YYYY-MM-DD`, story dibuat sejak tanggal ini (kosong = tanpa batas) |
+| `STORY_TRANSITION_END_DATE` | – | _(kosong)_ | `YYYY-MM-DD`, story dibuat sampai tanggal ini (kosong = tanpa batas) |
+| `STORY_TRANSITION_TARGET_STATUS` | – | `Ready to Test` | Status tujuan saat semua `Sub-task Engineer` Done |
+| `STORY_TRANSITION_DONE_STATUS` | – | `Done` | Status tujuan saat semua sub-task Done |
+| `STORY_TRANSITION_SKIP_STATUSES` | – | target + `In Testing,Testing,In QA,QA,UAT` | Status story yang tidak boleh digeser mundur ke Ready to Test (tidak berlaku untuk aturan Done) |
+| `STORY_TRANSITION_DRY_RUN` | – | `false` | `true` = hanya cek & lapor, tidak memindahkan |
+| `DISCORD_STORY_TRANSITION_WEBHOOK_URL` | – | – | Webhook laporan (secret) |
+| `DISCORD_STORY_TRANSITION_LEAD_IDS` | – | – | Discord user ID yang di-mention (secret) |
+
+Project & tanggal diatur lewat **Settings → Secrets and variables → Actions → Variables**, tanpa perlu ubah kode.
+
+Jalankan lokal:
+
+```bash
+STORY_TRANSITION_PROJECTS="Genesis,Customer App Team" \
+STORY_TRANSITION_START_DATE=2026-10-01 STORY_TRANSITION_END_DATE=2026-12-31 \
+STORY_TRANSITION_DRY_RUN=true \
+go run ./cmd/main.go -job=story-transition
+```
+
+> Akun `JIRA_EMAIL` butuh permission **Transition Issues** di project terkait.
+> Jadwal `schedule` GitHub Actions bisa telat beberapa menit; untuk waktu yang presisi, trigger dari
+> cron-job.org via `repository_dispatch` dengan type `story-transition-from-cronjob-org`.
 
 ---
 

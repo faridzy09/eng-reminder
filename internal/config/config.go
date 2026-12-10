@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/joho/godotenv"
 )
@@ -33,6 +35,17 @@ type Config struct {
 	DiscordGenesisThreeLeadIDs       string // comma-separated Discord user IDs for the GenesisThree lead (Susi Cahyati)
 	DiscordCustomerAppsBugWebhookURL string // webhook for the CustomerApps-team hanging bug alert channel "customer apps" (optional)
 	DiscordCustomerAppsLeadIDs       string // comma-separated Discord user IDs for the CustomerApps lead (Falih Mulyana)
+
+	// ── Story auto-transition (job "story-transition") ──
+	StoryTransitionProjects          []string // STORY_TRANSITION_PROJECTS: Jira project keys/names, comma-separated
+	StoryTransitionStartDate         string   // STORY_TRANSITION_START_DATE: YYYY-MM-DD, Story created on/after (optional)
+	StoryTransitionEndDate           string   // STORY_TRANSITION_END_DATE: YYYY-MM-DD, Story created on/before (optional)
+	StoryTransitionTargetStatus      string   // STORY_TRANSITION_TARGET_STATUS: default "Ready to Test"
+	StoryTransitionDoneStatus        string   // STORY_TRANSITION_DONE_STATUS: default "Done" (all sub-tasks done)
+	StoryTransitionSkipStatuses      []string // STORY_TRANSITION_SKIP_STATUSES: Story statuses never moved back
+	StoryTransitionDryRun            bool     // STORY_TRANSITION_DRY_RUN: true = only log/report, no transition
+	DiscordStoryTransitionWebhookURL string   // webhook for the Story auto-transition report (optional)
+	DiscordStoryTransitionLeadIDs    string   // comma-separated Discord user IDs mentioned on the report (optional)
 }
 
 // Load reads configuration from environment variables.
@@ -68,6 +81,23 @@ func Load() *Config {
 		}
 	}
 
+	targetStatus := os.Getenv("STORY_TRANSITION_TARGET_STATUS")
+	if targetStatus == "" {
+		targetStatus = "Ready to Test"
+	}
+
+	doneStatus := os.Getenv("STORY_TRANSITION_DONE_STATUS")
+	if doneStatus == "" {
+		doneStatus = "Done"
+	}
+
+	skipStatuses := splitList(os.Getenv("STORY_TRANSITION_SKIP_STATUSES"))
+	if len(skipStatuses) == 0 {
+		skipStatuses = []string{targetStatus, "In Testing", "Testing", "In QA", "QA", "UAT"}
+	}
+
+	dryRun, _ := strconv.ParseBool(os.Getenv("STORY_TRANSITION_DRY_RUN"))
+
 	return &Config{
 		JiraBaseURL:                      os.Getenv("JIRA_BASE_URL"),
 		JiraEmail:                        os.Getenv("JIRA_EMAIL"),
@@ -92,6 +122,15 @@ func Load() *Config {
 		DiscordGenesisThreeLeadIDs:       os.Getenv("DISCORD_GENESIS3_LEAD_IDS"),
 		DiscordCustomerAppsBugWebhookURL: os.Getenv("DISCORD_CUSTOMER_APPS_BUG_WEBHOOK_URL"),
 		DiscordCustomerAppsLeadIDs:       os.Getenv("DISCORD_CUSTOMER_APPS_LEAD_IDS"),
+		StoryTransitionProjects:          splitList(os.Getenv("STORY_TRANSITION_PROJECTS")),
+		StoryTransitionStartDate:         strings.TrimSpace(os.Getenv("STORY_TRANSITION_START_DATE")),
+		StoryTransitionEndDate:           strings.TrimSpace(os.Getenv("STORY_TRANSITION_END_DATE")),
+		StoryTransitionTargetStatus:      targetStatus,
+		StoryTransitionDoneStatus:        doneStatus,
+		StoryTransitionSkipStatuses:      skipStatuses,
+		StoryTransitionDryRun:            dryRun,
+		DiscordStoryTransitionWebhookURL: os.Getenv("DISCORD_STORY_TRANSITION_WEBHOOK_URL"),
+		DiscordStoryTransitionLeadIDs:    os.Getenv("DISCORD_STORY_TRANSITION_LEAD_IDS"),
 	}
 }
 
@@ -109,4 +148,49 @@ func (c *Config) Validate() error {
 		}
 	}
 	return nil
+}
+
+// ValidateStoryTransition checks the env vars needed by the Story auto-transition job.
+func (c *Config) ValidateStoryTransition() error {
+	required := map[string]string{
+		"JIRA_BASE_URL":  c.JiraBaseURL,
+		"JIRA_EMAIL":     c.JiraEmail,
+		"JIRA_API_TOKEN": c.JiraAPIToken,
+	}
+	for k, v := range required {
+		if v == "" {
+			return fmt.Errorf("missing required env var: %s", k)
+		}
+	}
+	if len(c.StoryTransitionProjects) == 0 {
+		return fmt.Errorf("missing required env var: STORY_TRANSITION_PROJECTS")
+	}
+	for k, v := range map[string]string{
+		"STORY_TRANSITION_START_DATE": c.StoryTransitionStartDate,
+		"STORY_TRANSITION_END_DATE":   c.StoryTransitionEndDate,
+	} {
+		if v == "" {
+			continue
+		}
+		if _, err := time.Parse("2006-01-02", v); err != nil {
+			return fmt.Errorf("%s must be YYYY-MM-DD, got %q", k, v)
+		}
+	}
+	if c.StoryTransitionStartDate != "" && c.StoryTransitionEndDate != "" &&
+		c.StoryTransitionStartDate > c.StoryTransitionEndDate {
+		return fmt.Errorf("STORY_TRANSITION_START_DATE (%s) is after STORY_TRANSITION_END_DATE (%s)",
+			c.StoryTransitionStartDate, c.StoryTransitionEndDate)
+	}
+	return nil
+}
+
+// splitList splits a comma-separated env value, trimming blanks.
+func splitList(raw string) []string {
+	var out []string
+	for _, v := range strings.Split(raw, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }

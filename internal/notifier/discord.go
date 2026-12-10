@@ -1017,3 +1017,78 @@ func (d *Discord) SendHangingCodeReviewAlertV2(task []jira.Issue, severity strin
 		Embeds:  []discordEmbed{embed},
 	})
 }
+
+// StoryTransitionFailure is a Story that qualified for auto-transition but could not be moved.
+type StoryTransitionFailure struct {
+	Story jira.StoryCandidate
+	Err   error
+}
+
+// SendStoryTransitionReport reports which Stories were auto-moved (grouped by
+// target status) and which ones failed to move.
+func (d *Discord) SendStoryTransitionReport(moved []jira.StoryCandidate, failed []StoryTransitionFailure, dryRun bool, mentionIDs []string) error {
+	wib := time.FixedZone("WIB", 7*60*60)
+
+	title := fmt.Sprintf("🚚 Story Auto-Transition — %s", time.Now().In(wib).Format("2006-01-02 15:04"))
+	verb := "dipindahkan"
+	if dryRun {
+		title = "🧪 [DRY RUN] " + title
+		verb = "akan dipindahkan"
+	}
+
+	color := colorGreen
+	if len(failed) > 0 {
+		color = colorOrange
+	}
+
+	embed := discordEmbed{
+		Title:       title,
+		Color:       color,
+		Description: fmt.Sprintf("**%d** story %s, **%d** gagal.", len(moved), verb, len(failed)),
+		Footer:      &discordEmbedFooter{Text: "Eng Reminder • Story Auto-Transition"},
+		Timestamp:   time.Now().UTC().Format(time.RFC3339),
+	}
+
+	// group moved stories by target status, keeping first-seen order
+	byTarget := map[string][]jira.StoryCandidate{}
+	targets := []string{}
+	for _, s := range moved {
+		if _, ok := byTarget[s.Target]; !ok {
+			targets = append(targets, s.Target)
+		}
+		byTarget[s.Target] = append(byTarget[s.Target], s)
+	}
+	for _, target := range targets {
+		var sb strings.Builder
+		for _, s := range byTarget[target] {
+			line := fmt.Sprintf("✅ [[%s] %s](%s) — _%s_ · %s\n", s.Key, truncate(s.Summary, 60), s.URL, s.Status, s.Reason)
+			if sb.Len()+len(line) > 1000 {
+				sb.WriteString("…")
+				break
+			}
+			sb.WriteString(line)
+		}
+		embed.Fields = append(embed.Fields, discordEmbedField{
+			Name:  fmt.Sprintf("→ %s (%d)", target, len(byTarget[target])),
+			Value: sb.String(),
+		})
+	}
+
+	if len(failed) > 0 {
+		var sb strings.Builder
+		for _, f := range failed {
+			line := fmt.Sprintf("❌ [%s](%s) → %s — %s\n", f.Story.Key, f.Story.URL, f.Story.Target, truncate(f.Err.Error(), 120))
+			if sb.Len()+len(line) > 1000 {
+				sb.WriteString("…")
+				break
+			}
+			sb.WriteString(line)
+		}
+		embed.Fields = append(embed.Fields, discordEmbedField{Name: "Gagal dipindahkan", Value: sb.String()})
+	}
+
+	return d.send(discordPayload{
+		Content: buildMentionText(mentionIDs),
+		Embeds:  []discordEmbed{embed},
+	})
+}

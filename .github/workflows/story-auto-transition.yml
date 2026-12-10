@@ -1,0 +1,59 @@
+name: 🚚 Story Auto-Transition
+
+on:
+  schedule:
+    # 01:00 UTC = 08:00 WIB (pagi), 13:00 UTC = 20:00 WIB (malam), setiap hari
+    - cron: "0 1,13 * * *"
+  repository_dispatch:
+    types: [story-transition-from-cronjob-org] # opsional: trigger dari cron-job.org agar tepat waktu
+
+  workflow_dispatch:             # manual trigger
+    inputs:
+      dry_run:
+        description: "Dry run (hanya cek & lapor, tidak memindahkan story)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: story-auto-transition
+  cancel-in-progress: false
+
+jobs:
+  story-transition:
+    name: Move Stories to Ready to Test / Done
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.21"
+          cache: true
+
+      - name: Build
+        run: go build -o eng-reminder ./cmd/main.go
+
+      - name: Run Story Auto-Transition
+        env:
+          # ── Jira ──────────────────────────────────────────────────
+          JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+
+          # ── Story auto-transition ─────────────────────────────────
+          STORY_TRANSITION_PROJECTS: ${{ vars.STORY_TRANSITION_PROJECTS || 'Genesis,Customer App Team,Corporare Business,Lion Parcel Web' }}
+          STORY_TRANSITION_START_DATE: ${{ vars.STORY_TRANSITION_START_DATE || '2026-05-04' }}
+          STORY_TRANSITION_END_DATE: ${{ vars.STORY_TRANSITION_END_DATE }}
+          STORY_TRANSITION_TARGET_STATUS: ${{ vars.STORY_TRANSITION_TARGET_STATUS || 'Ready to Test' }}
+          STORY_TRANSITION_DONE_STATUS: ${{ vars.STORY_TRANSITION_DONE_STATUS || 'Done' }}
+          STORY_TRANSITION_SKIP_STATUSES: ${{ vars.STORY_TRANSITION_SKIP_STATUSES }}
+          STORY_TRANSITION_DRY_RUN: ${{ inputs.dry_run || vars.STORY_TRANSITION_DRY_RUN || 'false' }}
+
+          # ── Discord (opsional) ────────────────────────────────────
+          DISCORD_STORY_TRANSITION_WEBHOOK_URL: ${{ secrets.DISCORD_STORY_TRANSITION_WEBHOOK_URL }}
+          DISCORD_STORY_TRANSITION_LEAD_IDS: ${{ secrets.DISCORD_STORY_TRANSITION_LEAD_IDS }}
+        run: ./eng-reminder -job=story-transition
