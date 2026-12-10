@@ -31,7 +31,7 @@ var Team = []Engineer{
 	{ID: 16, Name: "Rifat Firdaus", StoryPointsPerDay: 6, Supervisor: "Falih Mulyana"},
 	{ID: 17, Name: "Nicholas Fortune", StoryPointsPerDay: 6, Supervisor: "Falih Mulyana"},
 	{ID: 18, Name: "Ridho Tanjung", StoryPointsPerDay: 6, Supervisor: "Falih Mulyana"},
-	{ID: 19, Name: "Prana Ronita", StoryPointsPerDay: 6, Supervisor: "Faridho"},
+	{ID: 19, Name: "Prana Ronita", StoryPointsPerDay: 8, Supervisor: "Faridho"},
 }
 
 // NamesBySupervisor returns the names of all engineers reporting to the given
