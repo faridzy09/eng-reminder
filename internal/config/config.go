@@ -35,6 +35,7 @@ type Config struct {
 	DiscordGenesisThreeLeadIDs       string // comma-separated Discord user IDs for the GenesisThree lead (Susi Cahyati)
 	DiscordCustomerAppsBugWebhookURL string // webhook for the CustomerApps-team hanging bug alert channel "customer apps" (optional)
 	DiscordCustomerAppsLeadIDs       string // comma-separated Discord user IDs for the CustomerApps lead (Falih Mulyana)
+	DiscordDailyReminderWebhookURL   string // webhook for the #eng-daily-reminder channel (required by job "lead-task")
 
 	// ── Story auto-transition (job "story-transition") ──
 	StoryTransitionProjects          []string // STORY_TRANSITION_PROJECTS: Jira project keys/names, comma-separated
@@ -122,6 +123,7 @@ func Load() *Config {
 		DiscordGenesisThreeLeadIDs:       os.Getenv("DISCORD_GENESIS3_LEAD_IDS"),
 		DiscordCustomerAppsBugWebhookURL: os.Getenv("DISCORD_CUSTOMER_APPS_BUG_WEBHOOK_URL"),
 		DiscordCustomerAppsLeadIDs:       os.Getenv("DISCORD_CUSTOMER_APPS_LEAD_IDS"),
+		DiscordDailyReminderWebhookURL:   os.Getenv("DISCORD_DAILY_REMINDER_WEBHOOK_URL"),
 		StoryTransitionProjects:          splitList(os.Getenv("STORY_TRANSITION_PROJECTS")),
 		StoryTransitionStartDate:         strings.TrimSpace(os.Getenv("STORY_TRANSITION_START_DATE")),
 		StoryTransitionEndDate:           strings.TrimSpace(os.Getenv("STORY_TRANSITION_END_DATE")),
@@ -141,6 +143,22 @@ func (c *Config) Validate() error {
 		"JIRA_EMAIL":          c.JiraEmail,
 		"JIRA_API_TOKEN":      c.JiraAPIToken,
 		"DISCORD_WEBHOOK_URL": c.DiscordWebhookURL,
+	}
+	for k, v := range required {
+		if v == "" {
+			return fmt.Errorf("missing required env var: %s", k)
+		}
+	}
+	return nil
+}
+
+// ValidateLeadTask checks the env vars needed by the lead task reminder job.
+func (c *Config) ValidateLeadTask() error {
+	required := map[string]string{
+		"JIRA_BASE_URL":                      c.JiraBaseURL,
+		"JIRA_EMAIL":                         c.JiraEmail,
+		"JIRA_API_TOKEN":                     c.JiraAPIToken,
+		"DISCORD_DAILY_REMINDER_WEBHOOK_URL": c.DiscordDailyReminderWebhookURL,
 	}
 	for k, v := range required {
 		if v == "" {

@@ -1,0 +1,38 @@
+name: 🚨 Tugas Lead Reminder
+
+on:
+  schedule:
+    # 01:00 UTC = 08:00 WIB, Senin–Jumat (hari libur nasional di-skip oleh aplikasi)
+    - cron: "0 1 * * 1-5"
+  repository_dispatch:
+    types: [lead-task-from-cronjob-org] # opsional: trigger dari cron-job.org agar tepat waktu
+
+  workflow_dispatch:             # manual trigger
+
+jobs:
+  lead-task:
+    name: Remind Leads of Incomplete Sub-tasks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.21"
+          cache: true
+
+      - name: Build
+        run: go build -o eng-reminder ./cmd/main.go
+
+      - name: Run Tugas Lead Reminder
+        env:
+          JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+          DISCORD_DAILY_REMINDER_WEBHOOK_URL: ${{ secrets.DISCORD_DAILY_REMINDER_WEBHOOK_URL }}
+          DISCORD_LEAD_IDS: ${{ secrets.DISCORD_LEAD_IDS }}
+        run: ./eng-reminder -job=lead-task

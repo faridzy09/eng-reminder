@@ -13,6 +13,7 @@ GitHub Actions bot yang memantau tiket **Bug** di Jira dan **kapasitas SP harian
 | 3 | **SP Capacity Check** | SP channel | 30 menit | Ringkasan SP harian per engineer, dikelompokkan per SPV |
 | 4 | **Code Review Task Alert** | Code Review channel | 60 menit | Task engineer (Sub-task/Task) yang sedang di `Code Review`, dikelompokkan per SPV |
 | 5 | **Story Auto-Transition** | Story transition channel (opsional) | 08:00 & 20:00 WIB | Story digeser ke `Done` jika **semua** sub-task Done, atau ke `Ready to Test` jika **semua** `Sub-task Engineer` Done |
+| 6 | **Tugas Lead Cuy !!** | `eng-daily-reminder` | 08:00 WIB, hari kerja | Epic `Ready to Develop` yang `Sub-task Engineer`-nya belum punya assignee, Expected Start Date, atau Expected End Date |
 
 Severity hanging alert dihitung dari jumlah tiket:
 
@@ -187,6 +188,7 @@ Tambahkan di **Settings → Secrets and variables → Actions → Secrets**:
 | `DISCORD_LEAD_IDS` | Comma-separated Discord user IDs lead engineer |
 | `DISCORD_SP_ALERT_WEBHOOK_URL` | Discord Webhook URL — SP capacity channel |
 | `DISCORD_CODE_REVIEW_WEBHOOK_URL` | Discord Webhook URL — code review task alert channel |
+| `DISCORD_DAILY_REMINDER_WEBHOOK_URL` | Discord Webhook URL — channel `eng-daily-reminder` (Tugas Lead) |
 
 ### Variables (opsional, ada default)
 
@@ -299,6 +301,18 @@ go run ./cmd/main.go -job=story-transition
 > Akun `JIRA_EMAIL` butuh permission **Transition Issues** di project terkait.
 > Jadwal `schedule` GitHub Actions bisa telat beberapa menit; untuk waktu yang presisi, trigger dari
 > cron-job.org via `repository_dispatch` dengan type `story-transition-from-cronjob-org`.
+
+---
+
+## Tugas Lead Cuy !!
+
+Job sekali jalan (`./eng-reminder -job=lead-task`), dijadwalkan oleh
+[`.github/workflows/lead-task-reminder.yml`](.github/workflows/lead-task-reminder.yml) setiap hari kerja
+pukul **08:00 WIB**, dikirim ke channel `eng-daily-reminder` dengan mention `DISCORD_LEAD_IDS`.
+
+Sub-task dilaporkan jika bertipe `Sub-task Engineer`, belum Done, berada di bawah Epic berstatus
+`Ready to Develop` di project `GENESIS`, `CUST`, `WEBLP`, atau `CORB`, dan **minimal satu** dari Assignee / Expected Start Date / Expected End Date kosong.
+Jika semuanya sudah lengkap, tidak ada pesan yang dikirim.
 
 ---
 

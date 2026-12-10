@@ -46,6 +46,7 @@ type discordPayload struct {
 
 type discordEmbed struct {
 	Title       string              `json:"title,omitempty"`
+	URL         string              `json:"url,omitempty"`
 	Description string              `json:"description,omitempty"`
 	Color       int                 `json:"color,omitempty"`
 	Fields      []discordEmbedField `json:"fields,omitempty"`

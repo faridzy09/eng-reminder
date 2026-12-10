@@ -25,7 +25,7 @@ const (
 )
 
 func main() {
-	job := flag.String("job", "reminder", `job to run: "reminder" (long-running alerts) or "story-transition" (one-shot)`)
+	job := flag.String("job", "reminder", `job to run: "reminder" (long-running alerts), "story-transition" or "lead-task" (one-shot)`)
 	flag.Parse()
 
 	cfg := config.Load()
@@ -35,6 +35,13 @@ func main() {
 			log.Fatalf("[eng-reminder] invalid config: %v", err)
 		}
 		runStoryTransition(jira.NewClient(cfg.JiraBaseURL, cfg.JiraEmail, cfg.JiraAPIToken), cfg)
+		return
+	}
+	if *job == "lead-task" {
+		if err := cfg.ValidateLeadTask(); err != nil {
+			log.Fatalf("[eng-reminder] invalid config: %v", err)
+		}
+		runLeadTaskReminder(jira.NewClient(cfg.JiraBaseURL, cfg.JiraEmail, cfg.JiraAPIToken), cfg)
 		return
 	}
 	if *job != "reminder" {
@@ -744,6 +751,29 @@ func runStoryTransition(jiraClient *jira.Client, cfg *config.Config) {
 	}
 
 	log.Printf("[eng-reminder] ── story auto-transition completed: %d moved, %d failed ──", len(moved), len(failed))
+}
+
+// runLeadTaskReminder posts "Tugas Lead Cuy !!" to #eng-daily-reminder: Ready to
+// Develop Epics whose engineer sub-tasks lack an assignee or expected dates. It
+// runs once and is scheduled every workday by the lead-task-reminder workflow.
+func runLeadTaskReminder(jiraClient *jira.Client, cfg *config.Config) {
+	if !holiday.IsWorkday(time.Now()) {
+		log.Println("[eng-reminder] not a workday, skipping lead task reminder")
+		return
+	}
+
+	epics, err := jiraClient.GetLeadTasks()
+	if err != nil {
+		log.Fatalf("[eng-reminder] failed to fetch lead tasks: %v", err)
+	}
+	log.Printf("[eng-reminder] found %d epic(s) with incomplete engineer sub-tasks", len(epics))
+	if len(epics) == 0 {
+		return
+	}
+	d := notifier.NewDiscord(cfg.DiscordDailyReminderWebhookURL)
+	if err := d.SendLeadTaskReminder(epics, parseMentions(cfg.DiscordLeadIDs)); err != nil {
+		log.Fatalf("[eng-reminder] failed to send lead task reminder: %v", err)
+	}
 }
 
 func orDash(s string) string {
