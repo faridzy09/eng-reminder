@@ -14,6 +14,19 @@ import (
 // decide whether a Story can be moved to the testing phase.
 const EngineerSubtaskType = "Sub-task Engineer"
 
+// isQASubtaskType reports whether a sub-task issue type is a QA sub-task. Jira
+// projects spell it differently ("Sub-task QA", "subtask QA", "Subtask-QA", ...),
+// so the name is compared case-insensitively with spaces and dashes ignored.
+func isQASubtaskType(name string) bool {
+	var b strings.Builder
+	for _, r := range strings.ToLower(name) {
+		if r != ' ' && r != '-' && r != '_' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String() == "subtaskqa"
+}
+
 // StoryCandidate is a Story that qualifies for an automatic status change.
 type StoryCandidate struct {
 	Key              string
@@ -25,6 +38,7 @@ type StoryCandidate struct {
 	Reason           string // why it qualifies, for logs & report
 	TotalSubtasks    int
 	EngineerSubtasks int
+	QASubtasks       int
 }
 
 // StoryFilter limits which Stories are checked for auto-transition.
@@ -72,7 +86,8 @@ type storySearchResponse struct {
 
 // GetStoriesToTransition returns Stories in the given projects/date range that
 // should change status, with the target decided by classifyStory:
-//  1. ALL sub-tasks (any type) done           → f.DoneStatus
+//  1. ALL sub-tasks (any type) done AND at least one Sub-task QA exists
+//     → f.DoneStatus (a Story without a QA sub-task is never moved to Done)
 //  2. ALL Sub-task Engineer done (others not)  → f.ReadyStatus, unless the Story
 //     is already in f.SkipStatuses
 //
@@ -108,6 +123,7 @@ func (c *Client) GetStoriesToTransition(f StoryFilter) ([]StoryCandidate, error)
 			for _, st := range raw.Fields.Subtasks {
 				subs = append(subs, subtaskState{
 					engineer: strings.EqualFold(st.Fields.IssueType.Name, EngineerSubtaskType),
+					qa:       isQASubtaskType(st.Fields.IssueType.Name),
 					done:     isDoneStatus(st.Fields.Status.Name, st.Fields.Status.StatusCategory.Key),
 				})
 			}
@@ -131,30 +147,37 @@ func (c *Client) GetStoriesToTransition(f StoryFilter) ([]StoryCandidate, error)
 
 type subtaskState struct {
 	engineer bool
+	qa       bool
 	done     bool
 }
 
 // classifyStory decides which status a Story should move to, based on its
 // current status and sub-tasks. ok=false means leave the Story alone.
 func classifyStory(status string, subs []subtaskState, f StoryFilter) (StoryCandidate, bool) {
-	total, engineer := len(subs), 0
+	total, engineer, qa := len(subs), 0, 0
 	allDone, engineerDone := true, true
 	for _, st := range subs {
 		if st.engineer {
 			engineer++
 			engineerDone = engineerDone && st.done
 		}
+		if st.qa {
+			qa++
+		}
 		allDone = allDone && st.done
 	}
-	cand := StoryCandidate{Status: status, TotalSubtasks: total, EngineerSubtasks: engineer}
+	cand := StoryCandidate{Status: status, TotalSubtasks: total, EngineerSubtasks: engineer, QASubtasks: qa}
 
 	switch {
-	case total > 0 && allDone:
+	// Done requires QA to have tested the Story: at least one Sub-task QA must
+	// exist, and (with every other sub-task) be Done. Without one, a Story that
+	// is already Ready to Test stays put; otherwise rule 2 may still apply.
+	case total > 0 && allDone && qa > 0:
 		if strings.EqualFold(status, f.DoneStatus) {
 			return cand, false
 		}
 		cand.Target = f.DoneStatus
-		cand.Reason = fmt.Sprintf("semua %d sub-task Done", total)
+		cand.Reason = fmt.Sprintf("semua %d sub-task Done (termasuk %d Sub-task QA)", total, qa)
 		return cand, true
 
 	case engineer > 0 && engineerDone:
